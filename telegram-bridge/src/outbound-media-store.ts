@@ -12,11 +12,13 @@ export type OutboundMedia = {
 export class OutboundMediaStore {
   private readonly completed = new Map<string, OutboundMedia>();
   private readonly inFlight = new Map<string, Promise<OutboundMedia>>();
+  private readonly maxEntries: number;
 
-  constructor(private readonly maxEntries = 4096) {
+  constructor(maxEntries = 4096) {
     if (!Number.isInteger(maxEntries) || maxEntries < 1) {
       throw new Error("maxEntries must be positive");
     }
+    this.maxEntries = maxEntries;
   }
 
   get(messageId: string): OutboundMedia | undefined {
