@@ -8,19 +8,15 @@ import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.Identifier;
 import org.lwjgl.glfw.GLFW;
 
 /** Hold V to capture a webcam video note; release V to send it. */
 public final class VideoNoteCaptureController {
-    private static final KeyMapping.Category CATEGORY = KeyMapping.Category.register(
-            Identifier.fromNamespaceAndPath("tgvoice", "video_notes")
-    );
     private static final KeyMapping CAPTURE_KEY = KeyMappingHelper.registerKeyMapping(new KeyMapping(
             "key.tgvoice.capture_video_note",
             InputConstants.Type.KEYSYM,
             GLFW.GLFW_KEY_V,
-            CATEGORY
+            VideoNoteKeyCategories.VIDEO_NOTES
     ));
 
     private static final VideoNoteCaptureController INSTANCE = new VideoNoteCaptureController();
