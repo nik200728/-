@@ -45,6 +45,15 @@ gradle build
 npm install
 ```
 
+Проверки Bridge
+
+```text
+npm run build
+npm test
+```
+
+Тесты поднимают локальный mock Telegram API и проверяют HTTP round-trip, повторную отправку, дедупликацию и восстановление `state.json`. Для обычного запуска дополнительные URL не нужны.
+
 Задайте секреты до запуска. `BRIDGE_TOKEN` должен содержать минимум 32 символа.
 
 PowerShell:
