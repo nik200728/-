@@ -29,7 +29,8 @@ public final class TelegramVoiceClient implements ClientModInitializer {
             VoiceMessageClient.getInstance().enforceMaximumDuration();
 
             long now = System.nanoTime();
-            // Use wall-clock time so playback stays independent of render and tick FPS.\n            long elapsedMillis = Math.max(0L, (now - lastTickNanos) / 1_000_000L);
+            // Use wall-clock time so playback stays independent of render and tick FPS.
+            long elapsedMillis = Math.max(0L, (now - lastTickNanos) / 1_000_000L);
             lastTickNanos = now;
             VideoNotePlaybackManager.getInstance().tick(elapsedMillis);
         });
