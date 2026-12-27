@@ -42,8 +42,7 @@ Do NOT merge PRs unless explicitly requested.
 - ffmpeg/ffprobe required by bridge
 
 ## Current progress
-Approximate project completion: 79%.
-Do not inflate this percentage until the Minecraft build is actually confirmed clean and the end-to-end flow is tested.
+Verified status after the current audit: Minecraft build and Bridge build/tests pass in GitHub Actions. Full Telegram and physical-webcam round-trip remains untested, so the completion estimate stays below production-ready status.
 
 ## Major work already implemented
 ### Minecraft
@@ -66,21 +65,16 @@ Do not inflate this percentage until the Minecraft build is actually confirmed c
 - limits: 8 MiB TGV1, 60s duration, 512x512, max 30 FPS, Telegram MP4 input/output bound 50 MiB
 - bounded ffmpeg stderr and process timeout
 - strict validation in sendTelegramVideoNote/downloadTelegramVideoNote
+- strict canonical Base64 and Ogg validation for voice payloads
+- deterministic Telegram inbox IDs and queue deduplication
 
 ### CI
 `.github/workflows/build.yml` builds Minecraft and bridge.
 - Minecraft: Java 25 + Gradle 9.4
 - Bridge: Node 22, explicitly installs ffmpeg/ffprobe, then npm install/build/test
 
-## CRITICAL: current unresolved issue
-The video playback manager has a `tick()` method, but an audit found no confirmed call site from the Minecraft client tick lifecycle.
-
-Before doing more feature work, verify this in the current branch. Search for:
-- `VideoNotePlaybackManager.tick`
-- Fabric client tick event registration
-- any existing client lifecycle callback
-
-If there is no call, wire it into the correct Minecraft 26.1.2/Fabric client tick lifecycle. Playback must advance based on elapsed time/ticks and must not depend on render FPS.
+## Playback lifecycle audit result
+`VideoNotePlaybackManager.tick()` is registered from `TelegramVoiceClient` with `ClientTickEvents.END_CLIENT_TICK`. It receives wall-clock elapsed time from `System.nanoTime()`, so playback does not depend on render FPS. Disconnect and client-stop callbacks clear playback, inbox state, and webcam capture.
 
 ## Minecraft 26.1.2 GUI migration notes
 This project targets Minecraft 26.1.2 where GUI rendering uses the extraction model.
@@ -101,7 +95,7 @@ An earlier real CI run had many Minecraft compile errors, including:
 - old `DynamicTexture` constructor
 - old `Player.displayClientMessage`
 - `InboundVideoMessage` UUID/String mismatch
-Subsequent compatibility commits addressed many of these, but there is still NO confirmed clean Minecraft CI run after the latest fixes.
+Subsequent compatibility commits addressed these issues. GitHub Actions run 289 confirms a successful Minecraft build and successful Bridge build/tests on the current branch.
 
 ## Latest relevant commits
 - `75eb4a0` — `fix: stop evicted video playback states`
@@ -158,7 +152,7 @@ Playback: TGV1 -> decoded JPEG frame cache -> one reusable GPU texture -> UI.
 - Frame cache owns decoded `NativeImage` instances and closes evicted/cleared frames.
 - Texture manager owns GPU texture and releases it when replaced/closed.
 - Playback manager owns playback states and must stop states when evicted/removed/cleared.
-- Screen stops active playback and clears resources in `removed()`.
+- Screen stops active playback and clears resources in `removed()`, when the inbox becomes empty, and after preparation failures.
 
 ## What NOT to claim
 - Do not claim CI passed unless a current GitHub Actions run actually reports success.
@@ -167,10 +161,10 @@ Playback: TGV1 -> decoded JPEG frame cache -> one reusable GPU texture -> UI.
 - Do not claim Telegram conversion is production-ready solely because TypeScript tests pass.
 
 ## Next recommended order
-1. Inspect `TelegramVoiceClient.java` and wire/verify `VideoNotePlaybackManager.tick()` in client tick lifecycle.
-2. Run/trigger Minecraft and bridge CI and inspect actual results.
-3. Fix all compile/test failures based on real logs, not guesses.
-4. Inspect resulting Minecraft JAR and confirm OpenPnP/JNA/native runtime resources are packaged.
+1. Inspect the published Minecraft artifact and verify bundled OpenPnP/JNA/native runtime resources.
+2. Test webcam capture locally on a machine with a camera.
+3. Test the complete Minecraft -> bridge -> Telegram -> bridge -> Minecraft voice and video round trips.
+4. Add integration tests for authenticated Bridge HTTP endpoints where practical.
 5. Add/execute realistic video conversion tests if feasible.
 6. Test webcam capture locally.
 7. Test complete Minecraft -> bridge -> Telegram -> bridge -> Minecraft video-note round trip.
