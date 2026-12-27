@@ -40,6 +40,7 @@ public final class VideoNoteCaptureController {
         KeyMapping settingsKey = KeyMapping.get("key.plasmovoice.settings");
         if (settingsKey != null && settingsKey.same(CAPTURE_KEY)) {
             settingsKey.setKey(InputConstants.Type.KEYSYM.getOrCreate(GLFW.GLFW_KEY_F9));
+            KeyMapping.resetMapping();
         }
     }
 
