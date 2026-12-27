@@ -50,9 +50,11 @@ test("rejects trailing bytes in an otherwise valid TGV1 container", async () => 
 });
 
 test("rejects Telegram videos longer than 60 seconds before ffmpeg extraction", async () => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "tgvoice-test-")); const ffprobePath = path.join(dir, "ffprobe"); const ffmpegPath = path.join(dir, "ffmpeg"); const previousProbe = process.env.FFPROBE_PATH; const previousFfmpeg = process.env.FFMPEG_PATH;
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "tgvoice-test-")); const commandSuffix = process.platform === "win32" ? ".cmd" : ""; const ffprobePath = path.join(dir, `ffprobe${commandSuffix}`); const ffmpegPath = path.join(dir, `ffmpeg${commandSuffix}`); const previousProbe = process.env.FFPROBE_PATH; const previousFfmpeg = process.env.FFMPEG_PATH;
   try {
-    await fs.writeFile(ffprobePath, "#!/bin/sh\nprintf '61.0\\n'\n"); await fs.writeFile(ffmpegPath, "#!/bin/sh\necho 'ffmpeg should not be called' >&2\nexit 99\n"); await fs.chmod(ffprobePath, 0o755); await fs.chmod(ffmpegPath, 0o755);
+    const probeScript = process.platform === "win32" ? "@echo off\necho 61.0\n" : "#!/bin/sh\nprintf '61.0\\n'\n";
+    const ffmpegScript = process.platform === "win32" ? "@echo off\necho ffmpeg should not be called 1>&2\nexit /b 99\n" : "#!/bin/sh\necho 'ffmpeg should not be called' >&2\nexit 99\n";
+    await fs.writeFile(ffprobePath, probeScript); await fs.writeFile(ffmpegPath, ffmpegScript); await fs.chmod(ffprobePath, 0o755); await fs.chmod(ffmpegPath, 0o755);
     process.env.FFPROBE_PATH = ffprobePath; process.env.FFMPEG_PATH = ffmpegPath;
     await assert.rejects(() => mp4ToTgv1(Buffer.from("fake-mp4")), /invalid_telegram_video_duration/);
   } finally {

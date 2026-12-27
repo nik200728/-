@@ -1,0 +1,234 @@
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { spawn, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
+import test from "node:test";
+
+const BRIDGE_TOKEN = "integration-bridge-token-012345678901234567890";
+const TELEGRAM_TOKEN = "integration-telegram-token";
+const MINECRAFT_UUID = "minecraft-integration-uuid";
+const CHAT_ID = "chat-integration";
+const TELEGRAM_USER_ID = "telegram-user-integration";
+
+type JsonResponse = { status: number; body: any };
+
+function sleep(ms: number): Promise<void> {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+async function listen(server: http.Server): Promise<number> {
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("mock server did not receive a TCP address");
+  return address.port;
+}
+
+function replyJson(res: http.ServerResponse, status: number, body: unknown): void {
+  res.writeHead(status, { "content-type": "application/json; charset=utf-8" });
+  res.end(JSON.stringify(body));
+}
+
+async function request(baseUrl: string, route: string, init?: RequestInit): Promise<JsonResponse> {
+  const response = await fetch(`${baseUrl}${route}`, init);
+  const text = await response.text();
+  return { status: response.status, body: text ? JSON.parse(text) : null };
+}
+
+function withAuth(init: RequestInit = {}): RequestInit {
+  return { ...init, headers: { ...(init.headers ?? {}), authorization: `Bearer ${BRIDGE_TOKEN}`, "content-type": "application/json" } };
+}
+
+function createTgv1Payload(): string {
+  const frame = Buffer.from("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCj/wAARCAACAAIDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqcXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDz6iiivAPqD//Z", "base64");
+  const result = Buffer.alloc(23 + 12 + frame.length);
+  let offset = 0;
+  result.writeInt32BE(0x54475631, offset); offset += 4;
+  result.writeUInt8(1, offset); offset += 1;
+  result.writeUInt16BE(2, offset); offset += 2;
+  result.writeUInt16BE(2, offset); offset += 2;
+  result.writeInt32BE(1, offset); offset += 4;
+  result.writeBigInt64BE(1_000n, offset); offset += 8;
+  result.writeUInt16BE(1, offset); offset += 2;
+  result.writeBigInt64BE(500n, offset); offset += 8;
+  result.writeInt32BE(frame.length, offset); offset += 4;
+  frame.copy(result, offset);
+  return result.toString("base64");
+}
+
+async function waitFor(check: () => Promise<boolean>, timeoutMs = 10_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await check()) return;
+    await sleep(50);
+  }
+  throw new Error("timed out waiting for Bridge state");
+}
+
+async function stopBridge(child: ChildProcess): Promise<void> {
+  if (child.exitCode !== null) return;
+  child.kill();
+  await Promise.race([once(child, "exit"), sleep(3_000)]);
+}
+
+async function startBridge(cwd: string, dataFile: string, telegramBaseUrl: string): Promise<{ child: ChildProcess; baseUrl: string; logs: () => string }> {
+  const port = await reservePort();
+  const child = spawn(process.execPath, ["--experimental-strip-types", "src/main.ts"], {
+    cwd,
+    env: {
+      ...process.env,
+      PORT: String(port),
+      BRIDGE_TOKEN,
+      TELEGRAM_BOT_TOKEN: TELEGRAM_TOKEN,
+      TELEGRAM_API_BASE_URL: telegramBaseUrl,
+      TELEGRAM_FILE_BASE_URL: telegramBaseUrl,
+      TELEGRAM_POLL_MS: "250",
+      BRIDGE_DATA_FILE: dataFile,
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let logs = "";
+  child.stdout?.on("data", chunk => { logs += chunk.toString(); });
+  child.stderr?.on("data", chunk => { logs += chunk.toString(); });
+  const baseUrl = `http://127.0.0.1:${port}`;
+  await waitFor(async () => {
+    if (child.exitCode !== null) throw new Error(`Bridge exited during startup: ${logs}`);
+    try { return (await request(baseUrl, "/health")).status === 200; } catch { return false; }
+  });
+  return { child, baseUrl, logs: () => logs };
+}
+
+async function reservePort(): Promise<number> {
+  const server = http.createServer();
+  const port = await listen(server);
+  await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  return port;
+}
+
+test("Bridge HTTP endpoints, retries, deduplication, and state persistence", { timeout: 120_000 }, async () => {
+  const telegramUpdates: any[] = [];
+  let sendVoiceCalls = 0;
+  let sendVideoCalls = 0;
+  const telegramServer = http.createServer(async (req, res) => {
+    const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
+    const prefix = `/bot${TELEGRAM_TOKEN}/`;
+    if (req.method === "GET" && url.pathname === `/bot${TELEGRAM_TOKEN}/voice.ogg`) {
+      res.writeHead(200, { "content-type": "audio/ogg" });
+      res.end(Buffer.from("OggS-integration"));
+      return;
+    }
+    if (!url.pathname.startsWith(prefix)) {
+      replyJson(res, 404, { ok: false, description: "not found" });
+      return;
+    }
+    const method = url.pathname.slice(prefix.length);
+    if (method === "getUpdates") return replyJson(res, 200, { ok: true, result: telegramUpdates.splice(0) });
+    if (method === "getFile") return replyJson(res, 200, { ok: true, result: { file_path: "voice.ogg" } });
+    if (method === "sendVoice") {
+      sendVoiceCalls++;
+      if (sendVoiceCalls === 1) return replyJson(res, 500, { ok: false, description: "temporary Telegram outage" });
+      return replyJson(res, 200, { ok: true, result: { message_id: 501 } });
+    }
+    if (method === "sendVideoNote") {
+      sendVideoCalls++;
+      return replyJson(res, 200, { ok: true, result: { message_id: 601 } });
+    }
+    if (method === "sendMessage") return replyJson(res, 200, { ok: true, result: { message_id: 701 } });
+    replyJson(res, 404, { ok: false, description: `unknown method ${method}` });
+  });
+
+  const telegramPort = await listen(telegramServer);
+  const telegramBaseUrl = `http://127.0.0.1:${telegramPort}`;
+  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "tgvoice-integration-"));
+  const dataFile = path.join(tempDir, "state.json");
+  const cwd = path.resolve(import.meta.dirname, "..");
+  let bridge = await startBridge(cwd, dataFile, telegramBaseUrl);
+
+  try {
+    const health = await request(bridge.baseUrl, "/health");
+    assert.equal(health.status, 200);
+    assert.deepEqual(health.body, { ok: true, telegram: true, ffmpeg: "ffmpeg" });
+
+    const unauthorized = await request(bridge.baseUrl, "/v1/link/code", { method: "POST", body: JSON.stringify({ minecraftUuid: MINECRAFT_UUID }) });
+    assert.equal(unauthorized.status, 401);
+
+    const created = await request(bridge.baseUrl, "/v1/link/code", withAuth({ method: "POST", body: JSON.stringify({ minecraftUuid: MINECRAFT_UUID }) }));
+    assert.equal(created.status, 200);
+    assert.match(created.body.code, /^\d{6}$/);
+    assert.equal(typeof created.body.expiresAt, "number");
+
+    const initialStatus = await request(bridge.baseUrl, `/v1/link/status?minecraftUuid=${encodeURIComponent(MINECRAFT_UUID)}`, withAuth());
+    assert.deepEqual(initialStatus.body, { linked: false, minecraftUuid: MINECRAFT_UUID });
+
+    const consumed = await request(bridge.baseUrl, "/v1/link/consume", withAuth({ method: "POST", body: JSON.stringify({ code: created.body.code, telegramUserId: TELEGRAM_USER_ID, chatId: CHAT_ID }) }));
+    assert.deepEqual(consumed.body, { minecraftUuid: MINECRAFT_UUID, linked: true });
+    const linkedStatus = await request(bridge.baseUrl, `/v1/link/status?minecraftUuid=${encodeURIComponent(MINECRAFT_UUID)}`, withAuth());
+    assert.equal(linkedStatus.body.linked, true);
+
+    const badVoice = await request(bridge.baseUrl, "/v1/messages", withAuth({ method: "POST", body: JSON.stringify({ messageId: "bad-voice", minecraftUuid: MINECRAFT_UUID, audioBase64: "not-base64", durationMs: 1_000 }) }));
+    assert.equal(badVoice.status, 400);
+    assert.equal(badVoice.body.error, "invalid_audio_base64");
+
+    const voiceBase64 = Buffer.from("OggS-integration").toString("base64");
+    const firstSend = await request(bridge.baseUrl, "/v1/messages", withAuth({ method: "POST", body: JSON.stringify({ messageId: "voice-retry", minecraftUuid: MINECRAFT_UUID, audioBase64: voiceBase64, durationMs: 1_000 }) }));
+    assert.equal(firstSend.status, 400);
+    assert.match(firstSend.body.error, /telegram_sendVoice_failed/);
+    const retrySend = await request(bridge.baseUrl, "/v1/messages", withAuth({ method: "POST", body: JSON.stringify({ messageId: "voice-retry", minecraftUuid: MINECRAFT_UUID, audioBase64: voiceBase64, durationMs: 1_000 }) }));
+    assert.deepEqual(retrySend.body, { accepted: true, messageId: "voice-retry", telegramMessageId: 501 });
+    const duplicateSend = await request(bridge.baseUrl, "/v1/messages", withAuth({ method: "POST", body: JSON.stringify({ messageId: "voice-retry", minecraftUuid: MINECRAFT_UUID, audioBase64: voiceBase64, durationMs: 1_000 }) }));
+    assert.deepEqual(duplicateSend.body, { accepted: true, messageId: "voice-retry", telegramMessageId: 501, duplicate: true });
+    assert.equal(sendVoiceCalls, 2);
+
+    const malformedVideo = await request(bridge.baseUrl, "/v1/video-notes", withAuth({ method: "POST", body: JSON.stringify({ messageId: "video-invalid", minecraftUuid: MINECRAFT_UUID, videoBase64: Buffer.from("fake-video").toString("base64"), durationMs: 1_000, width: 512, height: 511, frameRate: 30 }) }));
+    assert.deepEqual(malformedVideo.body, { error: "video_note_must_be_square" });
+    const malformedTgv1 = await request(bridge.baseUrl, "/v1/video-notes", withAuth({ method: "POST", body: JSON.stringify({ messageId: "video-invalid-container", minecraftUuid: MINECRAFT_UUID, videoBase64: Buffer.from("fake-video").toString("base64"), durationMs: 1_000, width: 512, height: 512, frameRate: 30 }) }));
+    assert.equal(malformedTgv1.status, 400);
+    assert.equal(malformedTgv1.body.error, "invalid_video_container_size");
+    const videoBase64 = createTgv1Payload();
+    const videoSend = await request(bridge.baseUrl, "/v1/video-notes", withAuth({ method: "POST", body: JSON.stringify({ messageId: "video-success", minecraftUuid: MINECRAFT_UUID, videoBase64, durationMs: 1_000, width: 2, height: 2, frameRate: 1 }) }));
+    assert.deepEqual(videoSend.body, { accepted: true, messageId: "video-success", telegramMessageId: 601 });
+    const videoDuplicate = await request(bridge.baseUrl, "/v1/video-notes", withAuth({ method: "POST", body: JSON.stringify({ messageId: "video-success", minecraftUuid: MINECRAFT_UUID, videoBase64, durationMs: 1_000, width: 2, height: 2, frameRate: 1 }) }));
+    assert.deepEqual(videoDuplicate.body, { accepted: true, messageId: "video-success", telegramMessageId: 601, duplicate: true });
+    assert.equal(sendVideoCalls, 1);
+
+    const telegramVoiceUpdate = { update_id: 9001, message: { message_id: 77, chat: { id: CHAT_ID }, from: { id: TELEGRAM_USER_ID }, voice: { file_id: "voice-file", duration: 1 } } };
+    telegramUpdates.push(telegramVoiceUpdate, telegramVoiceUpdate);
+    try {
+      await waitFor(async () => ((await request(bridge.baseUrl, `/v1/inbox?minecraftUuid=${encodeURIComponent(MINECRAFT_UUID)}`, withAuth())).body.messages?.length ?? 0) === 1, 15_000);
+    } catch (error) {
+      throw new Error(`${error instanceof Error ? error.message : error}; bridge logs: ${bridge.logs()}`);
+    }
+    const inbox = await request(bridge.baseUrl, `/v1/inbox?minecraftUuid=${encodeURIComponent(MINECRAFT_UUID)}`, withAuth());
+    assert.equal(inbox.body.messages[0].messageId, `tg-voice-${CHAT_ID}-77`);
+    const unknownAck = await request(bridge.baseUrl, "/v1/inbox/ack", withAuth({ method: "POST", body: JSON.stringify({ minecraftUuid: MINECRAFT_UUID, messageId: "unknown" }) }));
+    assert.deepEqual(unknownAck.body, { acknowledged: false });
+
+    await sleep(300);
+    const persisted = JSON.parse(await fs.readFile(dataFile, "utf8"));
+    assert.equal(persisted.bindings[0].minecraftUuid, MINECRAFT_UUID);
+    assert.equal(persisted.outboundMedia[0].messageId, "voice-retry");
+    assert.equal(persisted.inbox[0].messageId, `tg-voice-${CHAT_ID}-77`);
+
+    await stopBridge(bridge.child);
+    bridge = await startBridge(cwd, dataFile, telegramBaseUrl);
+    const restoredStatus = await request(bridge.baseUrl, `/v1/link/status?minecraftUuid=${encodeURIComponent(MINECRAFT_UUID)}`, withAuth());
+    assert.equal(restoredStatus.body.linked, true);
+    const restoredInbox = await request(bridge.baseUrl, `/v1/inbox?minecraftUuid=${encodeURIComponent(MINECRAFT_UUID)}`, withAuth());
+    assert.equal(restoredInbox.body.messages.length, 1);
+    const restoredDuplicate = await request(bridge.baseUrl, "/v1/messages", withAuth({ method: "POST", body: JSON.stringify({ messageId: "voice-retry", minecraftUuid: MINECRAFT_UUID, audioBase64: voiceBase64, durationMs: 1_000 }) }));
+    assert.deepEqual(restoredDuplicate.body, { accepted: true, messageId: "voice-retry", telegramMessageId: 501, duplicate: true });
+    assert.equal(sendVoiceCalls, 2);
+
+    const acknowledged = await request(bridge.baseUrl, "/v1/inbox/ack", withAuth({ method: "POST", body: JSON.stringify({ minecraftUuid: MINECRAFT_UUID, messageId: `tg-voice-${CHAT_ID}-77` }) }));
+    assert.deepEqual(acknowledged.body, { acknowledged: true });
+    const emptyInbox = await request(bridge.baseUrl, `/v1/inbox?minecraftUuid=${encodeURIComponent(MINECRAFT_UUID)}`, withAuth());
+    assert.deepEqual(emptyInbox.body, { messages: [] });
+  } finally {
+    await stopBridge(bridge.child);
+    await new Promise<void>((resolve, reject) => telegramServer.close(error => error ? reject(error) : resolve()));
+    await fs.rm(tempDir, { recursive: true, force: true });
+  }
+});

@@ -112,12 +112,16 @@ function encodeTgv1(video: Tgv1Video): Buffer {
 
 function runProcess(executable: string, args: string[], timeoutMs = 90_000): Promise<void> {
   return new Promise((resolve, reject) => {
-    const child = spawn(executable, args, { stdio: ["ignore", "ignore", "pipe"] }); let stderr = "";
+    const child = spawn(executable, args, { stdio: ["ignore", "ignore", "pipe"], shell: isWindowsCommandShim(executable) }); let stderr = "";
     const timer = setTimeout(() => { child.kill("SIGKILL"); reject(new Error("media_process_timeout")); }, timeoutMs);
     child.stderr.on("data", chunk => { stderr += chunk.toString(); if (stderr.length > 4096) stderr = stderr.slice(-4096); });
     child.once("error", error => { clearTimeout(timer); reject(new Error(`media_process_spawn_failed:${error.message}`)); });
     child.once("close", code => { clearTimeout(timer); code === 0 ? resolve() : reject(new Error(`media_process_failed:${code ?? "unknown"}:${stderr.trim()}`)); });
   });
+}
+
+function isWindowsCommandShim(executable: string): boolean {
+  return process.platform === "win32" && /\.(?:cmd|bat)$/i.test(executable);
 }
 
 const ffmpeg = () => process.env.FFMPEG_PATH ?? "ffmpeg";
@@ -155,7 +159,8 @@ export async function mp4ToTgv1(mp4: Buffer) {
 
 async function probeDurationMs(input: string): Promise<number> {
   return new Promise((resolve, reject) => {
-    const child = spawn(ffprobe(), ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", input], { stdio: ["ignore", "pipe", "pipe"] }); let stdout = "", stderr = "";
+    const executable = ffprobe();
+    const child = spawn(executable, ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", input], { stdio: ["ignore", "pipe", "pipe"], shell: isWindowsCommandShim(executable) }); let stdout = "", stderr = "";
     child.stdout.on("data", c => { stdout += c.toString(); }); child.stderr.on("data", c => { stderr += c.toString(); }); child.once("error", e => reject(new Error(`ffprobe_spawn_failed:${e.message}`))); child.once("close", code => { const seconds = Number(stdout.trim()); if (code === 0 && Number.isFinite(seconds) && seconds > 0) resolve(Math.max(1, Math.round(seconds * 1000))); else reject(new Error(`ffprobe_failed:${code ?? "unknown"}:${stderr.trim()}`)); });
   });
 }
@@ -168,9 +173,9 @@ export async function sendTelegramVideoNote(telegram: (method: string, init?: Re
   const result = await telegram("sendVideoNote", { method: "POST", body: form }); return result?.message_id ?? null;
 }
 
-export async function downloadTelegramVideoNote(telegram: (method: string, init?: RequestInit) => Promise<any>, message: any, botToken: string) {
+export async function downloadTelegramVideoNote(telegram: (method: string, init?: RequestInit) => Promise<any>, message: any, botToken: string, fileBaseUrl = "https://api.telegram.org/file") {
   const note = message.video_note; if (!note?.file_id) return null; const duration = Number(note.duration ?? 0), length = Number(note.length ?? 0);
-  if (!Number.isInteger(duration) || duration < 1 || duration > 60) throw new Error("invalid_telegram_video_duration"); if (!Number.isInteger(length) || length < 1 || length > MAX_VIDEO_DIMENSION) throw new Error("invalid_telegram_video_length"); const file = await telegram("getFile", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ file_id: note.file_id }) }); const filePath = file?.file_path as string | undefined; if (!filePath) throw new Error("telegram_video_file_path_missing"); const response = await fetch(`https://api.telegram.org/file/bot${botToken}/${filePath}`, { signal: AbortSignal.timeout(30_000) }); if (!response.ok) throw new Error(`telegram_video_file_download_failed:${response.status}`); const mp4 = Buffer.from(await response.arrayBuffer());
+  if (!Number.isInteger(duration) || duration < 1 || duration > 60) throw new Error("invalid_telegram_video_duration"); if (!Number.isInteger(length) || length < 1 || length > MAX_VIDEO_DIMENSION) throw new Error("invalid_telegram_video_length"); const file = await telegram("getFile", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ file_id: note.file_id }) }); const filePath = file?.file_path as string | undefined; if (!filePath) throw new Error("telegram_video_file_path_missing"); const response = await fetch(`${fileBaseUrl.replace(/\/+$/, "")}/bot${botToken}/${filePath}`, { signal: AbortSignal.timeout(30_000) }); if (!response.ok) throw new Error(`telegram_video_file_download_failed:${response.status}`); const mp4 = Buffer.from(await response.arrayBuffer());
   if (!mp4.length || mp4.length > MAX_TELEGRAM_VIDEO_BYTES) throw new Error("inbound_video_too_large"); const converted = await mp4ToTgv1(mp4);
   return { messageId: `tg-video-${message.message_id}-${crypto.randomUUID()}`, durationMs: converted.durationMs, width: converted.width, height: converted.height, frameRate: converted.frameRate, video: converted.video };
 }
