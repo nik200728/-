@@ -35,6 +35,14 @@ public final class VideoNoteCaptureController {
         ClientTickEvents.END_CLIENT_TICK.register(INSTANCE::tick);
     }
 
+    /** Keeps the default video shortcut usable when Plasmo Voice also uses V. */
+    public static void avoidPlasmoSettingsConflict() {
+        KeyMapping settingsKey = KeyMapping.get("key.plasmovoice.settings");
+        if (settingsKey != null && settingsKey.same(CAPTURE_KEY)) {
+            settingsKey.setKey(InputConstants.Type.KEYSYM.getOrCreate(GLFW.GLFW_KEY_F9));
+        }
+    }
+
     /** Stops an active recording during client shutdown so the camera is released. */
     public static void shutdown() {
         INSTANCE.cancel();

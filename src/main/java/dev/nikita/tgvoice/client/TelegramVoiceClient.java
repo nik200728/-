@@ -20,6 +20,7 @@ public final class TelegramVoiceClient implements ClientModInitializer {
         VoiceMessagePlaybackManager.register();
         VideoNoteUiController.register();
         VideoNoteCaptureController.register();
+        VideoNoteCaptureController.avoidPlasmoSettingsConflict();
 
         ClientPlayNetworking.registerGlobalReceiver(VideoNotePayload.TYPE, (payload, context) ->
                 context.client().execute(() -> VideoNoteManager.getInstance().accept(payload)));
