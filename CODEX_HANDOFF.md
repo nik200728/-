@@ -42,7 +42,7 @@ Do NOT merge PRs unless explicitly requested.
 - ffmpeg/ffprobe required by bridge
 
 ## Current progress
-Verified status after the current audit: GitHub Actions run 290 passed both the Minecraft and Bridge jobs on `b4421e5`. The downloaded artifact contains the bundled OpenPnP Capture and JNA jars, and its active Fabric entrypoints are correct. Local Node 22.23.4 and ffmpeg 9.1 checks pass Bridge build plus all 17 tests, including the HTTP integration round-trip. Full Telegram account and physical-webcam round-trip remains untested, so the project is still below production-ready status.
+Verified status after the current audit: GitHub Actions run 291 passed both the Minecraft and Bridge jobs on `018453d`. Its downloaded artifact contains the bundled OpenPnP Capture and JNA jars, and its active Fabric entrypoints are correct. Local Node 22.23.4 and ffmpeg 9.1 checks pass Bridge build plus all 17 tests, including the HTTP integration round-trip. Full Telegram account and physical-webcam round-trip remains untested, so the project is still below production-ready status.
 
 ## Major work already implemented
 ### Minecraft
@@ -97,7 +97,7 @@ An earlier real CI run had many Minecraft compile errors, including:
 - old `DynamicTexture` constructor
 - old `Player.displayClientMessage`
 - `InboundVideoMessage` UUID/String mismatch
-Subsequent compatibility commits addressed these issues. GitHub Actions run 290 confirms a successful Minecraft build and successful Bridge build/tests on the current branch.
+Subsequent compatibility commits addressed these issues. GitHub Actions run 291 confirms a successful Minecraft build and successful Bridge build/tests on the current branch.
 
 ## Latest relevant commits
 - `75eb4a0` — `fix: stop evicted video playback states`
@@ -107,6 +107,7 @@ Subsequent compatibility commits addressed these issues. GitHub Actions run 290 
 - `b17b706` — `fix: make video frame cache collision-safe`
 - `25fc4edaa1af215d500c03b4f7d49f596d917302` — `ci: install ffmpeg explicitly for video bridge`
 - `bf10e24` — `test: cover bridge HTTP round trips`
+- `018453d` — `docs: record artifact and integration audit`
 
 ## Files worth inspecting first
 Minecraft:
