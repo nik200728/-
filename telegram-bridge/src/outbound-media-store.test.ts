@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { OutboundMediaStore } from "./outbound-media-store.ts";
+import { OutboundMediaStore } from "./outbound-media-store.js";
 
 const delivery = (messageId: string) => ({
   minecraftUuid: "minecraft-1",
