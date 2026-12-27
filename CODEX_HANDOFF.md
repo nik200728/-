@@ -164,6 +164,26 @@ Playback: TGV1 -> decoded JPEG frame cache -> one reusable GPU texture -> UI.
 - Do not claim full Minecraft -> Telegram -> Minecraft round trip works unless actually tested end-to-end.
 - Do not claim Telegram conversion is production-ready solely because TypeScript tests pass.
 
+## Stage 3 local Minecraft check
+The local client check was performed on Windows with Temurin JDK 25, Minecraft 26.1.2, Fabric Loader 0.18.4, Fabric API 0.155.2+26.1.2, Plasmo Voice 2.1.13, and the current `tgvoice` artifact. The client was launched in an isolated game directory with only the three required mods.
+
+Confirmed observations
+- GitHub Actions runs 293, 294, 295, and 296 passed for both Minecraft and Bridge. Run 296 produced the artifact used for the final launch.
+- The first launch reached Fabric mod initialization and exposed duplicate registration of `tgvoice:video_notes`. Commit `f357796` makes both video key mappings share one category object.
+- The isolated client then reached the main menu and a local singleplayer world without a crash.
+- The options file contains the expected mappings for left-click voice recording, right-click cancellation, J video capture, and J video-note UI access.
+- Plasmo Voice originally claimed V for its settings menu. Commits `f4d0af1`, `9959b00`, and `110295c` move that menu to F9 only when it conflicts with the video key and rebuild the key mapping table. In the final run V no longer opened Plasmo Voice settings, while F9 opened them.
+- Plasmo Voice initialized the microphone capture pipeline and logged closure of its input and output devices when the client stopped.
+- OpenPnP reported `devices=0`. Windows reported no Camera-class or camera-named PnP device.
+- The Minecraft process exited cleanly and no Java process remained after the final run.
+
+Still unverified in this environment
+- True hold-and-release behavior for left-click voice recording and V video capture. The desktop automation interface can send a key or click but cannot maintain a native key-down or mouse-down state for this test.
+- Real webcam frame capture, JPEG recording, and TGV1 output because the machine has no physical webcam.
+- Opening the video-note screen with a non-empty inbox. The J mapping is present, but no network video payload was available to populate `VideoNoteManager`.
+- Video pause, resume, seeking, switching, and GPU texture cleanup. Those paths require a playable video note.
+- Minecraft to Telegram and Telegram to Minecraft round trips. They require a running Bridge, Telegram credentials, a connected Minecraft server, and an available webcam for video scenarios.
+
 ## Next recommended order
 1. Inspect the published Minecraft artifact and verify bundled OpenPnP/JNA/native runtime resources.
 2. Test webcam capture locally on a machine with a camera.
