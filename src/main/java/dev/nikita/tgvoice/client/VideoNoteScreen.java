@@ -56,6 +56,8 @@ public final class VideoNoteScreen extends Screen {
             preparedState = null;
             preparedTexture = null;
             preparedStateInvalid = false;
+            frameCache.clear();
+            textureManager.clear();
             return;
         }
 
@@ -72,6 +74,8 @@ public final class VideoNoteScreen extends Screen {
             preparedState = null;
             preparedTexture = null;
             preparedStateInvalid = true;
+            frameCache.clear();
+            textureManager.clear();
         }
     }
 
