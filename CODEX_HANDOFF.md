@@ -221,7 +221,10 @@ Limitations
 - Minecraft to Telegram and Telegram to Minecraft round trips require a configured Bridge, Telegram credentials, a reachable Minecraft server, and a webcam for video scenarios.
 - The isolated run produced expected missing-sound warnings and a JNA native-access warning. Neither caused the client initialization to fail.
 
-GitHub Actions run 305 completed successfully for commit `026a954`, including the documentation update for the artifact check.
+GitHub Actions run 305 completed successfully for commit `026a954`, including the documentation update for the artifact check. Run 306 also completed successfully for commit `efcbb8c`.
+
+## Latest local Bridge recheck
+The Bridge was rechecked with temporary Node.js 22.23.4, ffmpeg 9.1, and ffprobe 9.1 installations outside the repository. After installing the declared npm dependencies, `npm test` passed all 17 tests and `npm run build` passed. The test run covered the HTTP integration scenario, malformed payload handling, retries, persistence, deduplication, and TGV1 to MP4 conversion. The temporary `node_modules` and lock file were removed after the check, leaving the working tree clean.
 
 ## Next recommended order
 1. Test webcam capture locally on a machine with a physical camera.
