@@ -188,10 +188,10 @@ Still unverified in this environment
 - Minecraft to Telegram and Telegram to Minecraft round trips. They require a running Bridge, Telegram credentials, a connected Minecraft server, and an available webcam for video scenarios.
 
 ## Latest Bridge integration check
-On Windows, Node.js 22.23.4 and ffmpeg 9.1 were installed in a temporary test environment. The Bridge test suite passed 17 of 17 tests and `npm run build` passed. The integration test now covers invalid Bearer tokens, malformed JSON, repeated Telegram updates across separate polling cycles, and persisted `telegramOffset`. GitHub Actions run 298 passed for both Bridge and Minecraft on commit `dd372cdc`.
+On Windows, Node.js 22.23.4 and ffmpeg 9.1 were installed in a temporary test environment. The Bridge test suite passed 17 of 17 tests and `npm run build` passed. The integration test covers invalid Bearer tokens, malformed JSON, repeated Telegram updates across separate polling cycles, persisted `telegramOffset`, and inbound video-note conversion through ffmpeg. GitHub Actions run 301 passed for both Bridge and Minecraft on commit `89c0ce9`.
 
 ## Stage 4 round-trip audit
-The Bridge transport round-trip was executed with the local mock Telegram API. It covered Minecraft-shaped voice and video submissions, Telegram delivery responses, inbound voice and video updates, inbox retrieval, acknowledgement, retries, deduplication, and state restoration. The current suite passed 17 of 17 tests and the TypeScript build passed.
+The Bridge transport round-trip was executed with the local mock Telegram API. It covered Minecraft-shaped voice and video submissions, Telegram delivery responses, inbound voice and video updates, real MP4 to TGV1 conversion for the inbound video fixture, inbox retrieval, acknowledgement, retries, deduplication, and state restoration. The current suite passed 17 of 17 tests and the TypeScript build passed.
 
 The real Minecraft to Telegram and Telegram to Minecraft round-trip was not executed because this environment has no `BRIDGE_TOKEN`, no `TELEGRAM_BOT_TOKEN`, no configured or reachable Minecraft server, and no physical webcam. No credentials were written to the repository. These checks remain open and require a user-provided Bridge and Telegram deployment plus a connected Minecraft server. Voice hold gestures also need a native key-down test, which the current desktop automation interface cannot provide.
 
