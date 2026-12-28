@@ -222,12 +222,22 @@ test("Bridge HTTP endpoints, retries, deduplication, and state persistence", { t
     assert.equal(created.status, 200);
     assert.match(created.body.code, /^\d{6}$/);
     assert.equal(typeof created.body.expiresAt, "number");
+    await waitFor(async () => {
+      try {
+        const state = JSON.parse(await fs.readFile(dataFile, "utf8"));
+        return state.links?.some((link: any) => link.code === created.body.code) === true;
+      } catch {
+        return false;
+      }
+    });
 
     const initialStatus = await request(bridge.baseUrl, `/v1/link/status?minecraftUuid=${encodeURIComponent(MINECRAFT_UUID)}`, withAuth());
     assert.deepEqual(initialStatus.body, { linked: false, minecraftUuid: MINECRAFT_UUID });
 
     const invalidConsume = await request(bridge.baseUrl, "/v1/link/consume", withAuth({ method: "POST", body: JSON.stringify({ code: "000000", telegramUserId: TELEGRAM_USER_ID, chatId: CHAT_ID }) }));
     assert.deepEqual(invalidConsume.body, { error: "invalid_or_expired_code" });
+    const incompleteConsume = await request(bridge.baseUrl, "/v1/link/consume", withAuth({ method: "POST", body: JSON.stringify({ code: created.body.code }) }));
+    assert.deepEqual(incompleteConsume.body, { error: "telegramUserId and chatId required" });
 
     const consumed = await request(bridge.baseUrl, "/v1/link/consume", withAuth({ method: "POST", body: JSON.stringify({ code: created.body.code, telegramUserId: TELEGRAM_USER_ID, chatId: CHAT_ID }) }));
     assert.deepEqual(consumed.body, { minecraftUuid: MINECRAFT_UUID, linked: true });
@@ -237,6 +247,10 @@ test("Bridge HTTP endpoints, retries, deduplication, and state persistence", { t
     const chatSent = await request(bridge.baseUrl, "/v1/chat", withAuth({ method: "POST", body: JSON.stringify({ minecraftUuid: MINECRAFT_UUID, text: "bridge smoke" }) }));
     assert.deepEqual(chatSent.body, { accepted: true });
     assert.equal(sendMessageCalls, 1);
+    const emptyChat = await request(bridge.baseUrl, "/v1/chat", withAuth({ method: "POST", body: JSON.stringify({ minecraftUuid: MINECRAFT_UUID, text: "   " }) }));
+    assert.deepEqual(emptyChat.body, { error: "text required" });
+    const longChat = await request(bridge.baseUrl, "/v1/chat", withAuth({ method: "POST", body: JSON.stringify({ minecraftUuid: MINECRAFT_UUID, text: "x".repeat(4097) }) }));
+    assert.deepEqual(longChat.body, { error: "text_too_long" });
 
     const badVoice = await request(bridge.baseUrl, "/v1/messages", withAuth({ method: "POST", body: JSON.stringify({ messageId: "bad-voice", minecraftUuid: MINECRAFT_UUID, audioBase64: "not-base64", durationMs: 1_000 }) }));
     assert.equal(badVoice.status, 400);
@@ -354,10 +368,14 @@ test("Bridge HTTP endpoints, retries, deduplication, and state persistence", { t
     const restoredEmptyInbox = await request(bridge.baseUrl, `/v1/inbox?minecraftUuid=${encodeURIComponent(MINECRAFT_UUID)}`, withAuth());
     assert.deepEqual(restoredEmptyInbox.body, { messages: [] });
 
+    telegramUpdates.push({ update_id: 9003, message: { message_id: 99, chat: { id: CHAT_ID }, from: { id: TELEGRAM_USER_ID }, voice: { file_id: "voice-file", duration: 1 } } });
+    await waitFor(async () => ((await request(bridge.baseUrl, `/v1/inbox?minecraftUuid=${encodeURIComponent(MINECRAFT_UUID)}`, withAuth())).body.messages?.length ?? 0) === 1, 15_000);
     const unlinked = await request(bridge.baseUrl, "/v1/link/unlink", withAuth({ method: "POST", body: JSON.stringify({ minecraftUuid: MINECRAFT_UUID }) }));
     assert.deepEqual(unlinked.body, { minecraftUuid: MINECRAFT_UUID, unlinked: true });
     const unlinkedStatus = await request(bridge.baseUrl, `/v1/link/status?minecraftUuid=${encodeURIComponent(MINECRAFT_UUID)}`, withAuth());
     assert.deepEqual(unlinkedStatus.body, { linked: false, minecraftUuid: MINECRAFT_UUID });
+    const clearedInbox = await request(bridge.baseUrl, `/v1/inbox?minecraftUuid=${encodeURIComponent(MINECRAFT_UUID)}`, withAuth());
+    assert.deepEqual(clearedInbox.body, { messages: [] });
     await waitFor(async () => {
       try {
         const state = JSON.parse(await fs.readFile(dataFile, "utf8"));
