@@ -226,6 +226,19 @@ GitHub Actions run 305 completed successfully for commit `026a954`, including th
 ## Latest local Bridge recheck
 The Bridge was rechecked with temporary Node.js 22.23.4, ffmpeg 9.1, and ffprobe 9.1 installations outside the repository. After installing the declared npm dependencies, `npm test` passed all 17 tests and `npm run build` passed. The test run covered the HTTP integration scenario, malformed payload handling, retries, persistence, deduplication, and TGV1 to MP4 conversion. The temporary `node_modules` and lock file were removed after the check, leaving the working tree clean.
 
+## Remaining scenario audit
+The no-camera fallback was checked dynamically with a temporary Java harness using the run 304 artifact and its bundled OpenPnP and JNA libraries. OpenPnP reported no available device, `WebcamCaptureService.open()` raised `IllegalStateException: No webcam detected`, and `VideoNoteRecorder.start()` stayed stopped after the failure. Closing the recorder completed without a worker or camera stream remaining. Windows PnP enumeration also found no present Camera-class device.
+
+The Bridge was started with a valid 32-character token and without `TELEGRAM_BOT_TOKEN`. Its `/health` response reported `ok: true` and `telegram: false`, the Telegram polling-disabled message appeared in the log, an unauthorised `/v1/link/code` request returned `401`, and an authorised request returned a six-digit link code with an expiry. This verifies the offline control-plane path without claiming Telegram delivery.
+
+Still impossible in this environment
+- Physical webcam capture, JPEG frame production, TGV1 recording from a real camera, and the native V hold gesture require a connected webcam and interactive Minecraft input.
+- Telegram polling, Telegram voice and video delivery, Telegram update deduplication against the real service, and the four real Minecraft to Telegram round trips require a user-provided `TELEGRAM_BOT_TOKEN` and reachable Telegram deployment.
+- Minecraft voice and video transport, inbox playback, pause, resume, seeking, switching, and resource release require a connected Minecraft server with a running client. The current direct client launch only reached mod initialisation.
+- Graceful client shutdown remains unverified because the isolated Minecraft process was stopped after log capture.
+
+GitHub Actions run 307 completed successfully for commit `e9784de` with both the Bridge and Minecraft jobs passing. Readiness remains at 55% because these external scenarios have not been executed.
+
 ## Next recommended order
 1. Test webcam capture locally on a machine with a physical camera.
 2. Test the complete Minecraft -> bridge -> Telegram -> bridge -> Minecraft voice and video round trips with a configured deployment.
