@@ -108,6 +108,9 @@ Subsequent compatibility commits addressed these issues. GitHub Actions run 291 
 - `25fc4edaa1af215d500c03b4f7d49f596d917302` — `ci: install ffmpeg explicitly for video bridge`
 - `bf10e24` — `test: cover bridge HTTP round trips`
 - `018453d` — `docs: record artifact and integration audit`
+- `f357796` — `fix: share video key mapping category`
+- `110295c` — `fix: rebuild mappings after Plasmo key rebind`
+- `dd372cd` — `test: cover bridge auth and repeated updates`
 
 ## Files worth inspecting first
 Minecraft:
@@ -183,6 +186,9 @@ Still unverified in this environment
 - Opening the video-note screen with a non-empty inbox. The J mapping is present, but no network video payload was available to populate `VideoNoteManager`.
 - Video pause, resume, seeking, switching, and GPU texture cleanup. Those paths require a playable video note.
 - Minecraft to Telegram and Telegram to Minecraft round trips. They require a running Bridge, Telegram credentials, a connected Minecraft server, and an available webcam for video scenarios.
+
+## Latest Bridge integration check
+On Windows, Node.js 22.23.4 and ffmpeg 9.1 were installed in a temporary test environment. The Bridge test suite passed 17 of 17 tests and `npm run build` passed. The integration test now covers invalid Bearer tokens, malformed JSON, repeated Telegram updates across separate polling cycles, and persisted `telegramOffset`. GitHub Actions run 298 passed for both Bridge and Minecraft on commit `dd372cdc`.
 
 ## Next recommended order
 1. Inspect the published Minecraft artifact and verify bundled OpenPnP/JNA/native runtime resources.
