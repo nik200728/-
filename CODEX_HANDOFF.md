@@ -201,6 +201,28 @@ The Bridge integration test now checks missing and invalid Bearer tokens on the 
 ## Latest Minecraft artifact check
 GitHub Actions run 304 completed successfully on commit `dd20cbe`. Its `plasmo-telegram-voice` artifact was downloaded and inspected. The main JAR contains `META-INF/jars/jna-5.13.0.jar`, `META-INF/jars/openpnp-capture-java-0.0.28-0.jar`, and a `fabric.mod.json` whose active entrypoints are `nik200728.tgvoice.TelegramVoiceMod` and `dev.nikita.tgvoice.client.TelegramVoiceClient`. The bundled `jars` list references both libraries. An additional `nik200728.tgvoice.client.TelegramVoiceClient.class` is present as an inactive legacy class, with no corresponding active Fabric entrypoint declaration.
 
+## Direct Fabric client launch recheck
+The artifact from run 304 was launched directly with Temurin JDK 25 in the isolated directory `C:\Users\Whiskas338\AppData\Local\Temp\mc-fabric-stage4-minimal`. Only Fabric API 0.155.2+26.1.2, Plasmo Voice 2.1.13, and the current `tgvoice` artifact were present in that directory.
+
+Confirmed observations
+- Fabric Loader 0.18.4 loaded Minecraft 26.1.2 without an initialization crash.
+- The mod list exposed JNA 5.13.0 and OpenPnP Capture 0.0.28-0 from the nested artifact dependencies.
+- `Telegram Voice Messages initialized` was logged.
+- Plasmo Voice connected its client API and loaded `pv-addon-tgvoice`.
+- OpenAL initialized and the render thread created the Minecraft texture atlases.
+- The `J` key was sent once while no inbox video payload was available. No video screen opening was confirmed from that action.
+- The regular Minecraft Launcher UI separately failed with error `0x800700c1`. The direct Fabric launch was the usable local launch path for this check.
+
+Limitations
+- The Java process was stopped after log capture with `Stop-Process`, so graceful shutdown and runtime resource release were not verified by this run.
+- Native left-click and key-hold recording gestures were not verified. The desktop automation interface cannot keep a native mouse or key-down state for this test.
+- The machine has no physical webcam, so webcam frames, JPEG recording, and TGV1 output from a real camera remain unverified.
+- Video playback pause, resume, seeking, switching, and GPU texture cleanup require a playable inbox video.
+- Minecraft to Telegram and Telegram to Minecraft round trips require a configured Bridge, Telegram credentials, a reachable Minecraft server, and a webcam for video scenarios.
+- The isolated run produced expected missing-sound warnings and a JNA native-access warning. Neither caused the client initialization to fail.
+
+GitHub Actions run 305 completed successfully for commit `026a954`, including the documentation update for the artifact check.
+
 ## Next recommended order
 1. Test webcam capture locally on a machine with a physical camera.
 2. Test the complete Minecraft -> bridge -> Telegram -> bridge -> Minecraft voice and video round trips with a configured deployment.
