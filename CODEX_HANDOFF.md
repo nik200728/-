@@ -195,6 +195,9 @@ The Bridge transport round-trip was executed with the local mock Telegram API. I
 
 The real Minecraft to Telegram and Telegram to Minecraft round-trip was not executed because this environment has no `BRIDGE_TOKEN`, no `TELEGRAM_BOT_TOKEN`, no configured or reachable Minecraft server, and no physical webcam. No credentials were written to the repository. These checks remain open and require a user-provided Bridge and Telegram deployment plus a connected Minecraft server. Voice hold gestures also need a native key-down test, which the current desktop automation interface cannot provide.
 
+## Stage 5 Bridge integration coverage
+The Bridge integration test now checks missing and invalid Bearer tokens on the protected HTTP endpoints, voice and video retries after a Telegram failure, sequential deduplication, cross-kind `messageId` conflicts, repeated inbound video updates, persistence of both outbound media records, restoration of voice and video deduplication after restart, and persistence of an empty inbox after acknowledgement. Local Node.js 22.23.4 and ffmpeg 9.1 checks passed 17 of 17 tests and `npm run build`. GitHub Actions run 303 passed for both Bridge and Minecraft on commit `3df3513`.
+
 ## Next recommended order
 1. Inspect the published Minecraft artifact and verify bundled OpenPnP/JNA/native runtime resources.
 2. Test webcam capture locally on a machine with a camera.
