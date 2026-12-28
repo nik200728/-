@@ -198,15 +198,14 @@ The real Minecraft to Telegram and Telegram to Minecraft round-trip was not exec
 ## Stage 5 Bridge integration coverage
 The Bridge integration test now checks missing and invalid Bearer tokens on the protected HTTP endpoints, voice and video retries after a Telegram failure, sequential deduplication, cross-kind `messageId` conflicts, repeated inbound video updates, persistence of both outbound media records, restoration of voice and video deduplication after restart, and persistence of an empty inbox after acknowledgement. Local Node.js 22.23.4 and ffmpeg 9.1 checks passed 17 of 17 tests and `npm run build`. GitHub Actions run 303 passed for both Bridge and Minecraft on commit `3df3513`.
 
+## Latest Minecraft artifact check
+GitHub Actions run 304 completed successfully on commit `dd20cbe`. Its `plasmo-telegram-voice` artifact was downloaded and inspected. The main JAR contains `META-INF/jars/jna-5.13.0.jar`, `META-INF/jars/openpnp-capture-java-0.0.28-0.jar`, and a `fabric.mod.json` whose active entrypoints are `nik200728.tgvoice.TelegramVoiceMod` and `dev.nikita.tgvoice.client.TelegramVoiceClient`. The bundled `jars` list references both libraries. An additional `nik200728.tgvoice.client.TelegramVoiceClient.class` is present as an inactive legacy class, with no corresponding active Fabric entrypoint declaration.
+
 ## Next recommended order
-1. Inspect the published Minecraft artifact and verify bundled OpenPnP/JNA/native runtime resources.
-2. Test webcam capture locally on a machine with a camera.
-3. Test the complete Minecraft -> bridge -> Telegram -> bridge -> Minecraft voice and video round trips.
-4. Add integration tests for authenticated Bridge HTTP endpoints where practical.
-5. Add/execute realistic video conversion tests if feasible.
-6. Test webcam capture locally.
-7. Test complete Minecraft -> bridge -> Telegram -> bridge -> Minecraft video-note round trip.
-8. Only then raise completion percentage substantially.
+1. Test webcam capture locally on a machine with a physical camera.
+2. Test the complete Minecraft -> bridge -> Telegram -> bridge -> Minecraft voice and video round trips with a configured deployment.
+3. Validate native key holds, GUI playback controls, and resource release in a running Minecraft client.
+4. Only then raise completion percentage substantially.
 
 ## Working style for Codex
 Be implementation-first. Inspect the current repository before changing anything. Prefer small, reviewable commits. Preserve working voice-message functionality and Plasmo Voice compatibility. Avoid speculative API migrations. After each meaningful change, report:
