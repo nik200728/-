@@ -369,6 +369,16 @@ The temporary npm dependencies and lock file were removed after the check. No se
 
 The current invocation used all four required switches and returned exit code `1`. It reported Node.js 22.23.4, npm 10.9.9, and Java as available. It reported missing system ffmpeg and ffprobe, no Camera-class PnP device, absent credentials, no Bridge listener on port 8080, and no Minecraft listener on port 25565. No token values were printed.
 
+## Global verification pass
+The complete local verification pass was run from commit `7ef3f0b`.
+
+- Repository state was clean before and after the checks.
+- GitHub Actions run 311 passed both the Minecraft and Bridge jobs. The workflow published artifact `18068453005` with SHA-256 digest `3f66fbb41c3d994d3e165a2fabf474972053523e411f6e9703e8af7e2bc07d79`.
+- Local `gradle build --stacktrace` passed with Java 25 and Gradle 9.4.0. The build completed compileJava, processResources, processIncludeJars, sourcesJar, jar, assemble, and build. Gradle emitted existing Kotlin annotation and deprecated-feature warnings.
+- Local Bridge `npm run build` passed and `npm test` passed 17 of 17 tests with temporary ffmpeg and ffprobe binaries added to `PATH`.
+- The external preflight returned exit code `1` with eight blocked checks. No camera, Telegram credentials, Bridge listener, or Minecraft server listener was visible in the current Windows session.
+- Real camera capture, Telegram delivery, Minecraft connection, and the four external round trips remain `BLOCKED`. No manual success is claimed for those scenarios.
+
 ## Next recommended order
 1. Test webcam capture locally on a machine with a physical camera.
 2. Test the complete Minecraft -> bridge -> Telegram -> bridge -> Minecraft voice and video round trips with a configured deployment.
