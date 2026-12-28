@@ -364,6 +364,11 @@ The runbook was executed against the current Windows environment.
 
 The temporary npm dependencies and lock file were removed after the check. No secrets were created, no Telegram request was sent, and no Minecraft server was started. Readiness remains at 55% until the blocked rows can be rerun with the external environment.
 
+## Reusable external preflight script
+`scripts/external-preflight.ps1` now automates the environment checks without printing token values. It checks Node.js 22 or newer, npm, ffmpeg, ffprobe, Java, Camera-class PnP devices, the Bridge and Minecraft environment variables, and listening ports. The `-RequireCamera`, `-RequireTelegram`, `-RequireBridge`, and `-RequireMinecraftServer` switches turn the corresponding missing component into a blocking result.
+
+The current invocation used all four required switches and returned exit code `1`. It reported Node.js 22.23.4, npm 10.9.9, and Java as available. It reported missing system ffmpeg and ffprobe, no Camera-class PnP device, absent credentials, no Bridge listener on port 8080, and no Minecraft listener on port 25565. No token values were printed.
+
 ## Next recommended order
 1. Test webcam capture locally on a machine with a physical camera.
 2. Test the complete Minecraft -> bridge -> Telegram -> bridge -> Minecraft voice and video round trips with a configured deployment.

@@ -102,3 +102,12 @@ GET /health
 GitHub Actions собирает Minecraft-модификацию, компилирует Bridge, устанавливает ffmpeg и запускает Bridge-тесты.
 
 Успешная CI-сборка не заменяет проверку с реальной веб-камерой и Telegram-аккаунтом. Полный обмен четырьмя направлениями требует ручного запуска Minecraft-сервера, Bridge и Telegram-бота.
+
+Перед внешней проверкой можно выполнить Windows preflight из корня репозитория:
+
+```powershell
+pwsh -NoProfile -File .\scripts\external-preflight.ps1 `
+  -RequireCamera -RequireTelegram -RequireBridge -RequireMinecraftServer
+```
+
+Скрипт проверяет версии Node.js, npm, Java, ffmpeg и ffprobe, физическую камеру, наличие секретов без их вывода и слушающие порты Bridge и Minecraft. При отсутствии обязательного компонента он возвращает код `1`.
