@@ -112,6 +112,7 @@ test("Bridge HTTP endpoints, retries, deduplication, and state persistence", { t
   const telegramUpdates: any[] = [];
   let sendVoiceCalls = 0;
   let sendVideoCalls = 0;
+  let getUpdatesCalls = 0;
   const telegramServer = http.createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
     const prefix = `/bot${TELEGRAM_TOKEN}/`;
@@ -125,7 +126,10 @@ test("Bridge HTTP endpoints, retries, deduplication, and state persistence", { t
       return;
     }
     const method = url.pathname.slice(prefix.length);
-    if (method === "getUpdates") return replyJson(res, 200, { ok: true, result: telegramUpdates.splice(0) });
+    if (method === "getUpdates") {
+      getUpdatesCalls++;
+      return replyJson(res, 200, { ok: true, result: telegramUpdates.splice(0) });
+    }
     if (method === "getFile") return replyJson(res, 200, { ok: true, result: { file_path: "voice.ogg" } });
     if (method === "sendVoice") {
       sendVoiceCalls++;
@@ -152,8 +156,23 @@ test("Bridge HTTP endpoints, retries, deduplication, and state persistence", { t
     assert.equal(health.status, 200);
     assert.deepEqual(health.body, { ok: true, telegram: true, ffmpeg: "ffmpeg" });
 
+    const wrongToken = await request(bridge.baseUrl, "/v1/link/code", {
+      method: "POST",
+      headers: { authorization: "Bearer wrong-token", "content-type": "application/json" },
+      body: JSON.stringify({ minecraftUuid: MINECRAFT_UUID }),
+    });
+    assert.equal(wrongToken.status, 401);
+
     const unauthorized = await request(bridge.baseUrl, "/v1/link/code", { method: "POST", body: JSON.stringify({ minecraftUuid: MINECRAFT_UUID }) });
     assert.equal(unauthorized.status, 401);
+
+    const malformedJsonResponse = await fetch(`${bridge.baseUrl}/v1/link/code`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${BRIDGE_TOKEN}`, "content-type": "application/json" },
+      body: "{",
+    });
+    assert.equal(malformedJsonResponse.status, 400);
+    assert.deepEqual(await malformedJsonResponse.json(), { error: "invalid json" });
 
     const created = await request(bridge.baseUrl, "/v1/link/code", withAuth({ method: "POST", body: JSON.stringify({ minecraftUuid: MINECRAFT_UUID }) }));
     assert.equal(created.status, 200);
@@ -195,12 +214,18 @@ test("Bridge HTTP endpoints, retries, deduplication, and state persistence", { t
     assert.equal(sendVideoCalls, 1);
 
     const telegramVoiceUpdate = { update_id: 9001, message: { message_id: 77, chat: { id: CHAT_ID }, from: { id: TELEGRAM_USER_ID }, voice: { file_id: "voice-file", duration: 1 } } };
-    telegramUpdates.push(telegramVoiceUpdate, telegramVoiceUpdate);
+    telegramUpdates.push(telegramVoiceUpdate);
     try {
       await waitFor(async () => ((await request(bridge.baseUrl, `/v1/inbox?minecraftUuid=${encodeURIComponent(MINECRAFT_UUID)}`, withAuth())).body.messages?.length ?? 0) === 1, 15_000);
     } catch (error) {
       throw new Error(`${error instanceof Error ? error.message : error}; bridge logs: ${bridge.logs()}`);
     }
+    const callsAfterFirstUpdate = getUpdatesCalls;
+    telegramUpdates.push(telegramVoiceUpdate);
+    await waitFor(async () => {
+      const current = await request(bridge.baseUrl, `/v1/inbox?minecraftUuid=${encodeURIComponent(MINECRAFT_UUID)}`, withAuth());
+      return getUpdatesCalls > callsAfterFirstUpdate && (current.body.messages?.length ?? 0) === 1;
+    }, 15_000);
     const inbox = await request(bridge.baseUrl, `/v1/inbox?minecraftUuid=${encodeURIComponent(MINECRAFT_UUID)}`, withAuth());
     assert.equal(inbox.body.messages[0].messageId, `tg-voice-${CHAT_ID}-77`);
     const unknownAck = await request(bridge.baseUrl, "/v1/inbox/ack", withAuth({ method: "POST", body: JSON.stringify({ minecraftUuid: MINECRAFT_UUID, messageId: "unknown" }) }));
@@ -211,6 +236,7 @@ test("Bridge HTTP endpoints, retries, deduplication, and state persistence", { t
     assert.equal(persisted.bindings[0].minecraftUuid, MINECRAFT_UUID);
     assert.equal(persisted.outboundMedia[0].messageId, "voice-retry");
     assert.equal(persisted.inbox[0].messageId, `tg-voice-${CHAT_ID}-77`);
+    assert.equal(persisted.telegramOffset, 9002);
 
     await stopBridge(bridge.child);
     bridge = await startBridge(cwd, dataFile, telegramBaseUrl);
