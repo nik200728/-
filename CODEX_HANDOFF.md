@@ -239,6 +239,116 @@ Still impossible in this environment
 
 GitHub Actions run 307 completed successfully for commit `e9784de` with both the Bridge and Minecraft jobs passing. Readiness remains at 55% because these external scenarios have not been executed.
 
+## External environment runbook
+
+### Required environment
+- Windows host with a physical UVC webcam. The camera must appear in Device Manager and must not be held by another application.
+- Minecraft 26.1.2 with Fabric Loader 0.18.4, Fabric API 0.155.2+26.1.2, Java 25, Plasmo Voice 2.1.13, and the same `tgvoice` artifact on the Fabric server and the client.
+- Node.js 22 or newer, ffmpeg, and ffprobe available in `PATH`.
+- A Telegram bot token created for the test and a Telegram account that can open a private chat with that bot.
+- A reachable Minecraft server. The server process must inherit the Bridge URL and token environment variables.
+- No second Bridge process polling with the same Telegram bot token. Telegram polling conflicts can otherwise produce HTTP 409 responses.
+
+### Prepare Bridge and secrets
+Run these commands from `telegram-bridge` in a private PowerShell session. Keep the token values out of the console transcript and never commit them.
+
+```powershell
+$rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+$bytes = New-Object byte[] 48
+$rng.GetBytes($bytes)
+$rng.Dispose()
+$env:BRIDGE_TOKEN = [Convert]::ToBase64String($bytes)
+$env:TELEGRAM_BOT_TOKEN = '<token-from-BotFather>'
+$env:PORT = '8080'
+$env:BRIDGE_DATA_FILE = Join-Path $PWD 'data\state.json'
+
+node --version
+ffmpeg -version
+ffprobe -version
+npm install
+npm run build
+npm test
+npm start
+```
+
+Expected local checks
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:8080/health
+
+$body = '{"minecraftUuid":"00000000-0000-0000-0000-000000000001"}'
+curl.exe -i -X POST http://127.0.0.1:8080/v1/link/code `
+  -H 'content-type: application/json' --data $body
+curl.exe -i -X POST http://127.0.0.1:8080/v1/link/code `
+  -H "Authorization: Bearer $env:BRIDGE_TOKEN" `
+  -H 'content-type: application/json' --data $body
+```
+
+The response must contain `ok: true`, `telegram: true`, and an ffmpeg command name. A request to `/v1/link/code` without `Authorization` must return `401`. Send the same JSON body with `Authorization: Bearer $env:BRIDGE_TOKEN` and confirm a six-digit code and an `expiresAt` value.
+
+Before starting Minecraft, record the Bridge process ID and the absolute `state.json` path. After the first link operation, inspect the JSON and confirm that the `bindings` array contains the expected Minecraft UUID. Do not record the bot token or Bridge token in the evidence.
+
+### Prepare and start Minecraft
+Set the variables in the same environment that launches the Fabric server.
+
+```powershell
+$env:TGVOICE_BRIDGE_URL = 'http://127.0.0.1:8080'
+$env:TGVOICE_BRIDGE_TOKEN = $env:BRIDGE_TOKEN
+```
+
+Start the installed Fabric server with its existing server launcher and `nogui`. Use the real path to that installation. Confirm a log entry for `Telegram Voice Messages initialized`. Start a client with the same Minecraft version, Fabric Loader, Fabric API, Plasmo Voice, and `tgvoice` artifact. Remove unrelated mods from the test profile so a 1.21.x mod cannot invalidate a 26.1.2 result.
+
+Connect the client to the server and run the following control-plane sequence
+
+1. Run `/tgstatus` and record the expected disconnected state.
+2. Run `/tglink` and copy the six-digit code shown by the server.
+3. In the private Telegram bot chat send `/link CODE`.
+4. Run `/tgstatus` again and record the connected state and Telegram user ID.
+5. Optionally run `/tgchat bridge smoke` and confirm the text arrives in Telegram.
+
+If the Telegram command cannot be used, a controlled fallback is `POST /v1/link/consume` with the code, Telegram user ID, and chat ID. Record that this fallback bypassed the Telegram polling path.
+
+### Camera smoke check
+Before the media round trips, run `Get-PnpDevice -Class Camera -PresentOnly` and record the camera model. Close the Windows Camera application and any conferencing software.
+
+In a loaded Minecraft world with no GUI open
+
+1. Hold `V` for two to three seconds and release it.
+2. Record the overlay message and the time of the request.
+3. Confirm that Telegram receives one video note.
+4. Inspect `state.json` and record the new `outboundMedia` item with `kind` equal to `video` and its `messageId`.
+5. Confirm the payload stayed within 60 seconds, 512 by 512 dimensions, 15 FPS capture, and the 8 MiB TGV1 limit.
+
+Repeat with voice input
+
+1. Hold the left mouse button for two seconds and release it.
+2. Confirm one Telegram voice message and one `outboundMedia` item with `kind` equal to `voice`.
+3. Start another voice recording, press the right mouse button while it is held, and confirm that no Telegram message or new outbound state entry appears.
+
+### Four required round trips
+
+| Scenario | Action | Required evidence |
+| --- | --- | --- |
+| Minecraft to Telegram voice | Hold left mouse button, then release | One Telegram voice message, one persisted voice delivery, and the message ID |
+| Telegram to Minecraft voice | Send a one to two second OGG voice message in the linked bot chat | `/v1/inbox` is briefly non-empty, the Minecraft voice inbox opens with `G`, playback works, and `/v1/inbox/ack` leaves an empty queue |
+| Minecraft to Telegram video | Hold `V`, then release | One Telegram video note, one persisted video delivery, and a valid TGV1 payload within limits |
+| Telegram to Minecraft video | Send a Telegram video note in the linked bot chat | `/v1/inbox` contains one `video_note`, the client receives it, `J` opens the non-empty video list, playback starts, and the message is acknowledged after delivery |
+
+For the inbound voice row, open the `G` interface and exercise play, pause, resume, stop, and seek. For the inbound video row, open the `J` interface and exercise play, pause, resume, seeking on the timeline, switching between two messages, and closing with `Esc`. Repeat the open and close cycle several times and check the client log for exceptions or resource allocation failures.
+
+### Failure and restart matrix
+- Stop the Bridge, attempt one voice send, restart the Bridge, resend once, and verify one Telegram message with no silently created duplicate.
+- Replay the same HTTP media request with the same `messageId` and confirm the Bridge returns its duplicate response and does not create another Telegram message.
+- Stop the Bridge during Telegram polling, restart it with the same `BRIDGE_DATA_FILE`, and verify that `telegramOffset`, `bindings`, and deduplication records survive.
+- Repeat the same Telegram update through a controlled mock or recorded test fixture. A real Telegram poll normally advances the update offset and cannot be replayed manually.
+- Submit malformed Base64, an oversized media body, and a damaged TGV1 container through the protected endpoints. Confirm a 4xx response and no new `state.json` delivery record.
+- Disconnect the Minecraft client, stop the Bridge gracefully, and confirm that both processes exit without a lingering Java, ffmpeg, or ffprobe process.
+
+### Evidence and completion rule
+Save a redacted report with the commit SHA, artifact name, OS, camera model, Bridge port, Minecraft server address, scenario timestamps, Telegram message IDs, relevant server and Bridge log lines, and the final `state.json` shape. Remove tokens, chat IDs, personal Telegram IDs, and raw media from the report.
+
+Mark a scenario `PASS` only when its required evidence exists. Mark a scenario `BLOCKED` when the camera, Telegram credentials, or reachable Minecraft server is absent. Do not increase the readiness percentage for a blocked scenario. The four real round trips and interactive resource checks remain open until all four rows are `PASS`.
+
 ## Next recommended order
 1. Test webcam capture locally on a machine with a physical camera.
 2. Test the complete Minecraft -> bridge -> Telegram -> bridge -> Minecraft voice and video round trips with a configured deployment.
