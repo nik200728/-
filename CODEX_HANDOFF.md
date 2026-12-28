@@ -224,7 +224,7 @@ Limitations
 GitHub Actions run 305 completed successfully for commit `026a954`, including the documentation update for the artifact check. Run 306 also completed successfully for commit `efcbb8c`.
 
 ## Latest local Bridge recheck
-The Bridge was rechecked with temporary Node.js 22.23.4, ffmpeg 9.1, and ffprobe 9.1 installations outside the repository. After installing the declared npm dependencies, `npm test` passed all 17 tests and `npm run build` passed. The test run covered the HTTP integration scenario, malformed payload handling, retries, persistence, deduplication, and TGV1 to MP4 conversion. The temporary `node_modules` and lock file were removed after the check, leaving the working tree clean.
+The Bridge was rechecked with temporary Node.js 22.23.4, ffmpeg 9.1, and ffprobe 9.1 installations outside the repository. After installing the declared npm dependencies, `npm test` passed all 17 tests and `npm run build` passed. The test run covers the HTTP integration scenario, link code and unlink, chat delivery, malformed payload handling, retries, persistence, deduplication, and TGV1 to MP4 conversion. The temporary `node_modules` and lock file were removed after the check, leaving the working tree clean.
 
 ## Remaining scenario audit
 The no-camera fallback was checked dynamically with a temporary Java harness using the run 304 artifact and its bundled OpenPnP and JNA libraries. OpenPnP reported no available device, `WebcamCaptureService.open()` raised `IllegalStateException: No webcam detected`, and `VideoNoteRecorder.start()` stayed stopped after the failure. Closing the recorder completed without a worker or camera stream remaining. Windows PnP enumeration also found no present Camera-class device.

@@ -120,6 +120,7 @@ test("Bridge HTTP endpoints, retries, deduplication, and state persistence", { t
   let inboundVideoMp4: Buffer | null = null;
   let sendVoiceCalls = 0;
   let sendVideoCalls = 0;
+  let sendMessageCalls = 0;
   let sendVideoFailuresRemaining = 1;
   let getUpdatesCalls = 0;
   const telegramOffsets: number[] = [];
@@ -165,7 +166,7 @@ test("Bridge HTTP endpoints, retries, deduplication, and state persistence", { t
       }
       return replyJson(res, 200, { ok: true, result: { message_id: 601 } });
     }
-    if (method === "sendMessage") return replyJson(res, 200, { ok: true, result: { message_id: 701 } });
+    if (method === "sendMessage") { sendMessageCalls++; return replyJson(res, 200, { ok: true, result: { message_id: 701 } }); }
     replyJson(res, 404, { ok: false, description: `unknown method ${method}` });
   });
 
@@ -209,8 +210,11 @@ test("Bridge HTTP endpoints, retries, deduplication, and state persistence", { t
       assert.equal(wrong.status, 401, `wrong auth for ${route}`);
     };
     await assertUnauthorized(`/v1/link/status?minecraftUuid=${encodeURIComponent(MINECRAFT_UUID)}`);
+    await assertUnauthorized("/v1/link/consume", { method: "POST", body: JSON.stringify({}) });
+    await assertUnauthorized("/v1/link/unlink", { method: "POST", body: JSON.stringify({}) });
     await assertUnauthorized("/v1/messages", { method: "POST", body: JSON.stringify({}) });
     await assertUnauthorized("/v1/video-notes", { method: "POST", body: JSON.stringify({}) });
+    await assertUnauthorized("/v1/chat", { method: "POST", body: JSON.stringify({}) });
     await assertUnauthorized(`/v1/inbox?minecraftUuid=${encodeURIComponent(MINECRAFT_UUID)}`);
     await assertUnauthorized("/v1/inbox/ack", { method: "POST", body: JSON.stringify({}) });
 
@@ -222,10 +226,17 @@ test("Bridge HTTP endpoints, retries, deduplication, and state persistence", { t
     const initialStatus = await request(bridge.baseUrl, `/v1/link/status?minecraftUuid=${encodeURIComponent(MINECRAFT_UUID)}`, withAuth());
     assert.deepEqual(initialStatus.body, { linked: false, minecraftUuid: MINECRAFT_UUID });
 
+    const invalidConsume = await request(bridge.baseUrl, "/v1/link/consume", withAuth({ method: "POST", body: JSON.stringify({ code: "000000", telegramUserId: TELEGRAM_USER_ID, chatId: CHAT_ID }) }));
+    assert.deepEqual(invalidConsume.body, { error: "invalid_or_expired_code" });
+
     const consumed = await request(bridge.baseUrl, "/v1/link/consume", withAuth({ method: "POST", body: JSON.stringify({ code: created.body.code, telegramUserId: TELEGRAM_USER_ID, chatId: CHAT_ID }) }));
     assert.deepEqual(consumed.body, { minecraftUuid: MINECRAFT_UUID, linked: true });
     const linkedStatus = await request(bridge.baseUrl, `/v1/link/status?minecraftUuid=${encodeURIComponent(MINECRAFT_UUID)}`, withAuth());
     assert.equal(linkedStatus.body.linked, true);
+
+    const chatSent = await request(bridge.baseUrl, "/v1/chat", withAuth({ method: "POST", body: JSON.stringify({ minecraftUuid: MINECRAFT_UUID, text: "bridge smoke" }) }));
+    assert.deepEqual(chatSent.body, { accepted: true });
+    assert.equal(sendMessageCalls, 1);
 
     const badVoice = await request(bridge.baseUrl, "/v1/messages", withAuth({ method: "POST", body: JSON.stringify({ messageId: "bad-voice", minecraftUuid: MINECRAFT_UUID, audioBase64: "not-base64", durationMs: 1_000 }) }));
     assert.equal(badVoice.status, 400);
@@ -342,6 +353,21 @@ test("Bridge HTTP endpoints, retries, deduplication, and state persistence", { t
     bridge = await startBridge(cwd, dataFile, telegramBaseUrl);
     const restoredEmptyInbox = await request(bridge.baseUrl, `/v1/inbox?minecraftUuid=${encodeURIComponent(MINECRAFT_UUID)}`, withAuth());
     assert.deepEqual(restoredEmptyInbox.body, { messages: [] });
+
+    const unlinked = await request(bridge.baseUrl, "/v1/link/unlink", withAuth({ method: "POST", body: JSON.stringify({ minecraftUuid: MINECRAFT_UUID }) }));
+    assert.deepEqual(unlinked.body, { minecraftUuid: MINECRAFT_UUID, unlinked: true });
+    const unlinkedStatus = await request(bridge.baseUrl, `/v1/link/status?minecraftUuid=${encodeURIComponent(MINECRAFT_UUID)}`, withAuth());
+    assert.deepEqual(unlinkedStatus.body, { linked: false, minecraftUuid: MINECRAFT_UUID });
+    await waitFor(async () => {
+      try {
+        const state = JSON.parse(await fs.readFile(dataFile, "utf8"));
+        return Array.isArray(state.bindings) && state.bindings.length === 0;
+      } catch {
+        return false;
+      }
+    });
+    const unlinkAgain = await request(bridge.baseUrl, "/v1/link/unlink", withAuth({ method: "POST", body: JSON.stringify({ minecraftUuid: MINECRAFT_UUID }) }));
+    assert.deepEqual(unlinkAgain.body, { minecraftUuid: MINECRAFT_UUID, unlinked: false });
   } finally {
     await stopBridge(bridge.child);
     await new Promise<void>((resolve, reject) => telegramServer.close(error => error ? reject(error) : resolve()));
