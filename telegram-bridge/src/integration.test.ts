@@ -120,7 +120,9 @@ test("Bridge HTTP endpoints, retries, deduplication, and state persistence", { t
   let inboundVideoMp4: Buffer | null = null;
   let sendVoiceCalls = 0;
   let sendVideoCalls = 0;
+  let sendVideoFailuresRemaining = 1;
   let getUpdatesCalls = 0;
+  const telegramOffsets: number[] = [];
   const telegramServer = http.createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
     const prefix = `/bot${TELEGRAM_TOKEN}/`;
@@ -141,6 +143,8 @@ test("Bridge HTTP endpoints, retries, deduplication, and state persistence", { t
     }
     const method = url.pathname.slice(prefix.length);
     if (method === "getUpdates") {
+      const body = await readMockJson(req);
+      telegramOffsets.push(Number(body.offset ?? 0));
       getUpdatesCalls++;
       return replyJson(res, 200, { ok: true, result: telegramUpdates.splice(0) });
     }
@@ -155,6 +159,10 @@ test("Bridge HTTP endpoints, retries, deduplication, and state persistence", { t
     }
     if (method === "sendVideoNote") {
       sendVideoCalls++;
+      if (sendVideoFailuresRemaining > 0) {
+        sendVideoFailuresRemaining--;
+        return replyJson(res, 500, { ok: false, description: "temporary Telegram video outage" });
+      }
       return replyJson(res, 200, { ok: true, result: { message_id: 601 } });
     }
     if (method === "sendMessage") return replyJson(res, 200, { ok: true, result: { message_id: 701 } });
@@ -191,6 +199,21 @@ test("Bridge HTTP endpoints, retries, deduplication, and state persistence", { t
     assert.equal(malformedJsonResponse.status, 400);
     assert.deepEqual(await malformedJsonResponse.json(), { error: "invalid json" });
 
+    const assertUnauthorized = async (route: string, init: RequestInit = {}) => {
+      const missing = await request(bridge.baseUrl, route, init);
+      assert.equal(missing.status, 401, `missing auth for ${route}`);
+      const wrong = await request(bridge.baseUrl, route, {
+        ...init,
+        headers: { ...(init.headers ?? {}), authorization: "Bearer wrong-token", "content-type": "application/json" },
+      });
+      assert.equal(wrong.status, 401, `wrong auth for ${route}`);
+    };
+    await assertUnauthorized(`/v1/link/status?minecraftUuid=${encodeURIComponent(MINECRAFT_UUID)}`);
+    await assertUnauthorized("/v1/messages", { method: "POST", body: JSON.stringify({}) });
+    await assertUnauthorized("/v1/video-notes", { method: "POST", body: JSON.stringify({}) });
+    await assertUnauthorized(`/v1/inbox?minecraftUuid=${encodeURIComponent(MINECRAFT_UUID)}`);
+    await assertUnauthorized("/v1/inbox/ack", { method: "POST", body: JSON.stringify({}) });
+
     const created = await request(bridge.baseUrl, "/v1/link/code", withAuth({ method: "POST", body: JSON.stringify({ minecraftUuid: MINECRAFT_UUID }) }));
     assert.equal(created.status, 200);
     assert.match(created.body.code, /^\d{6}$/);
@@ -224,11 +247,20 @@ test("Bridge HTTP endpoints, retries, deduplication, and state persistence", { t
     assert.equal(malformedTgv1.status, 400);
     assert.equal(malformedTgv1.body.error, "invalid_video_container_size");
     const videoBase64 = createTgv1Payload();
+    const voiceVideoConflict = await request(bridge.baseUrl, "/v1/video-notes", withAuth({ method: "POST", body: JSON.stringify({ messageId: "voice-retry", minecraftUuid: MINECRAFT_UUID, videoBase64, durationMs: 1_000, width: 2, height: 2, frameRate: 1 }) }));
+    assert.equal(voiceVideoConflict.status, 409);
+    assert.deepEqual(voiceVideoConflict.body, { error: "message_id_conflict" });
+    const firstVideoSend = await request(bridge.baseUrl, "/v1/video-notes", withAuth({ method: "POST", body: JSON.stringify({ messageId: "video-success", minecraftUuid: MINECRAFT_UUID, videoBase64, durationMs: 1_000, width: 2, height: 2, frameRate: 1 }) }));
+    assert.equal(firstVideoSend.status, 400);
+    assert.match(firstVideoSend.body.error, /telegram_sendVideoNote_failed/);
     const videoSend = await request(bridge.baseUrl, "/v1/video-notes", withAuth({ method: "POST", body: JSON.stringify({ messageId: "video-success", minecraftUuid: MINECRAFT_UUID, videoBase64, durationMs: 1_000, width: 2, height: 2, frameRate: 1 }) }));
     assert.deepEqual(videoSend.body, { accepted: true, messageId: "video-success", telegramMessageId: 601 });
     const videoDuplicate = await request(bridge.baseUrl, "/v1/video-notes", withAuth({ method: "POST", body: JSON.stringify({ messageId: "video-success", minecraftUuid: MINECRAFT_UUID, videoBase64, durationMs: 1_000, width: 2, height: 2, frameRate: 1 }) }));
     assert.deepEqual(videoDuplicate.body, { accepted: true, messageId: "video-success", telegramMessageId: 601, duplicate: true });
-    assert.equal(sendVideoCalls, 1);
+    assert.equal(sendVideoCalls, 2);
+    const videoVoiceConflict = await request(bridge.baseUrl, "/v1/messages", withAuth({ method: "POST", body: JSON.stringify({ messageId: "video-success", minecraftUuid: MINECRAFT_UUID, audioBase64: voiceBase64, durationMs: 1_000 }) }));
+    assert.equal(videoVoiceConflict.status, 409);
+    assert.deepEqual(videoVoiceConflict.body, { error: "message_id_conflict" });
     inboundVideoMp4 = await tgv1ToMp4(Buffer.from(videoBase64, "base64"));
 
     const telegramVoiceUpdate = { update_id: 9001, message: { message_id: 77, chat: { id: CHAT_ID }, from: { id: TELEGRAM_USER_ID }, voice: { file_id: "voice-file", duration: 1 } } };
@@ -251,6 +283,12 @@ test("Bridge HTTP endpoints, retries, deduplication, and state persistence", { t
     } catch (error) {
       throw new Error(`${error instanceof Error ? error.message : error}; bridge logs: ${bridge.logs()}`);
     }
+    const callsAfterVideoUpdate = getUpdatesCalls;
+    telegramUpdates.push(telegramVideoUpdate);
+    await waitFor(async () => {
+      const current = await request(bridge.baseUrl, `/v1/inbox?minecraftUuid=${encodeURIComponent(MINECRAFT_UUID)}`, withAuth());
+      return getUpdatesCalls > callsAfterVideoUpdate && (current.body.messages?.length ?? 0) === 2;
+    }, 15_000);
     const inbox = await request(bridge.baseUrl, `/v1/inbox?minecraftUuid=${encodeURIComponent(MINECRAFT_UUID)}`, withAuth());
     assert.deepEqual(inbox.body.messages.map((message: any) => message.messageId).sort(), [`tg-video-${CHAT_ID}-88`, `tg-voice-${CHAT_ID}-77`].sort());
     const inboundVideo = inbox.body.messages.find((message: any) => message.messageId === `tg-video-${CHAT_ID}-88`);
@@ -266,7 +304,9 @@ test("Bridge HTTP endpoints, retries, deduplication, and state persistence", { t
     await sleep(300);
     const persisted = JSON.parse(await fs.readFile(dataFile, "utf8"));
     assert.equal(persisted.bindings[0].minecraftUuid, MINECRAFT_UUID);
-    assert.equal(persisted.outboundMedia[0].messageId, "voice-retry");
+    assert.deepEqual(persisted.outboundMedia.map((media: any) => media.messageId).sort(), ["video-success", "voice-retry"].sort());
+    assert.equal(persisted.outboundMedia.find((media: any) => media.messageId === "voice-retry").kind, "voice");
+    assert.equal(persisted.outboundMedia.find((media: any) => media.messageId === "video-success").kind, "video_note");
     assert.deepEqual(persisted.inbox.map((message: any) => message.messageId).sort(), [`tg-video-${CHAT_ID}-88`, `tg-voice-${CHAT_ID}-77`].sort());
     assert.equal(persisted.telegramOffset, 9003);
 
@@ -276,9 +316,13 @@ test("Bridge HTTP endpoints, retries, deduplication, and state persistence", { t
     assert.equal(restoredStatus.body.linked, true);
     const restoredInbox = await request(bridge.baseUrl, `/v1/inbox?minecraftUuid=${encodeURIComponent(MINECRAFT_UUID)}`, withAuth());
     assert.equal(restoredInbox.body.messages.length, 2);
+    await waitFor(async () => telegramOffsets.slice(telegramOffsets.length - 4).includes(9003), 5_000);
     const restoredDuplicate = await request(bridge.baseUrl, "/v1/messages", withAuth({ method: "POST", body: JSON.stringify({ messageId: "voice-retry", minecraftUuid: MINECRAFT_UUID, audioBase64: voiceBase64, durationMs: 1_000 }) }));
     assert.deepEqual(restoredDuplicate.body, { accepted: true, messageId: "voice-retry", telegramMessageId: 501, duplicate: true });
     assert.equal(sendVoiceCalls, 2);
+    const restoredVideoDuplicate = await request(bridge.baseUrl, "/v1/video-notes", withAuth({ method: "POST", body: JSON.stringify({ messageId: "video-success", minecraftUuid: MINECRAFT_UUID, videoBase64, durationMs: 1_000, width: 2, height: 2, frameRate: 1 }) }));
+    assert.deepEqual(restoredVideoDuplicate.body, { accepted: true, messageId: "video-success", telegramMessageId: 601, duplicate: true });
+    assert.equal(sendVideoCalls, 2);
 
     const acknowledged = await request(bridge.baseUrl, "/v1/inbox/ack", withAuth({ method: "POST", body: JSON.stringify({ minecraftUuid: MINECRAFT_UUID, messageId: `tg-voice-${CHAT_ID}-77` }) }));
     assert.deepEqual(acknowledged.body, { acknowledged: true });
@@ -286,6 +330,18 @@ test("Bridge HTTP endpoints, retries, deduplication, and state persistence", { t
     assert.deepEqual(acknowledgedVideo.body, { acknowledged: true });
     const emptyInbox = await request(bridge.baseUrl, `/v1/inbox?minecraftUuid=${encodeURIComponent(MINECRAFT_UUID)}`, withAuth());
     assert.deepEqual(emptyInbox.body, { messages: [] });
+    await waitFor(async () => {
+      try {
+        const state = JSON.parse(await fs.readFile(dataFile, "utf8"));
+        return Array.isArray(state.inbox) && state.inbox.length === 0;
+      } catch {
+        return false;
+      }
+    });
+    await stopBridge(bridge.child);
+    bridge = await startBridge(cwd, dataFile, telegramBaseUrl);
+    const restoredEmptyInbox = await request(bridge.baseUrl, `/v1/inbox?minecraftUuid=${encodeURIComponent(MINECRAFT_UUID)}`, withAuth());
+    assert.deepEqual(restoredEmptyInbox.body, { messages: [] });
   } finally {
     await stopBridge(bridge.child);
     await new Promise<void>((resolve, reject) => telegramServer.close(error => error ? reject(error) : resolve()));
