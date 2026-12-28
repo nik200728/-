@@ -349,6 +349,21 @@ Save a redacted report with the commit SHA, artifact name, OS, camera model, Bri
 
 Mark a scenario `PASS` only when its required evidence exists. Mark a scenario `BLOCKED` when the camera, Telegram credentials, or reachable Minecraft server is absent. Do not increase the readiness percentage for a blocked scenario. The four real round trips and interactive resource checks remain open until all four rows are `PASS`.
 
+## External runbook execution preflight
+The runbook was executed against the current Windows environment.
+
+| Check | Result | Evidence |
+| --- | --- | --- |
+| Node.js and npm | `PASS` | Node.js 22.23.4 and npm 10.9.9 were available |
+| Bridge dependencies and tests | `PASS` | Temporary ffmpeg and ffprobe were added to `PATH`, `npm run build` passed, and `npm test` passed 17 of 17 tests |
+| Physical webcam | `BLOCKED` | `Get-PnpDevice -Class Camera -PresentOnly` returned no device |
+| System ffmpeg and ffprobe | `BLOCKED` | Neither command exists in the normal PATH. Temporary binaries work when explicitly added for a test |
+| Telegram credentials | `BLOCKED` | `BRIDGE_TOKEN` and `TELEGRAM_BOT_TOKEN` are absent from the environment |
+| Bridge service | `BLOCKED` for the external run | TCP port 8080 is closed. The earlier offline smoke check passed with a generated token and no Telegram polling |
+| Minecraft server | `BLOCKED` | TCP port 25565 is closed and no Minecraft Java server process is running |
+
+The temporary npm dependencies and lock file were removed after the check. No secrets were created, no Telegram request was sent, and no Minecraft server was started. Readiness remains at 55% until the blocked rows can be rerun with the external environment.
+
 ## Next recommended order
 1. Test webcam capture locally on a machine with a physical camera.
 2. Test the complete Minecraft -> bridge -> Telegram -> bridge -> Minecraft voice and video round trips with a configured deployment.
