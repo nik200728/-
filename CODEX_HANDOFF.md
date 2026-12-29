@@ -369,6 +369,25 @@ The temporary npm dependencies and lock file were removed after the check. No se
 
 The current invocation used all four required switches and returned exit code `1`. It reported Node.js 22.23.4, npm 10.9.9, and Java as available. It reported missing system ffmpeg and ffprobe, no Camera-class PnP device, absent credentials, no Bridge listener on port 8080, and no Minecraft listener on port 25565. No token values were printed.
 
+## Six external verification groups
+The six groups were checked against the current Windows session. All six are `BLOCKED` by the missing external environment.
+
+| Group | Current result | Observed blocker |
+| --- | --- | --- |
+| Webcam capture | `BLOCKED` | No present Camera-class PnP device |
+| Minecraft to Telegram voice | `BLOCKED` | No Bridge listener, Bridge token, Telegram token, or Minecraft server |
+| Telegram to Minecraft voice and playback | `BLOCKED` | No Telegram token, Bridge listener, or Minecraft server |
+| Minecraft to Telegram video | `BLOCKED` | No webcam, Bridge listener, Telegram token, or Minecraft server |
+| Telegram to Minecraft video and GUI playback | `BLOCKED` | No Telegram token, Bridge listener, or Minecraft server |
+| Failure, restart, network loss, and resource release matrix | `BLOCKED` | No running Bridge, Minecraft server, client session, or external media device |
+
+The preflight itself passed Node.js 22.23.4, npm 10.9.9, and Java availability. System ffmpeg and ffprobe were absent from `PATH`, although temporary binaries remain usable for local automated tests. No manual PASS is claimed for any external group.
+
+## Minecraft chat design status
+`VoiceMessageScreen` already uses a compact Telegram-style media inbox with dark cards, sender and duration labels, waveform playback, seek, pause, stop, and a Done button. `VideoNoteScreen` uses a Telegram-like video-note browser with a circular frame, progress ring, seek bar, and previous/next controls. These are media interfaces and their manual rendering remains unverified.
+
+There is no separate Telegram-style text chat screen in the current code. `/tgchat <message>` is a server command that sends text through `/v1/chat`, while the normal Minecraft chat remains unchanged. A Telegram-style text thread would require a new screen, message model, inbox integration, widgets, and assets. No such redesign was made in this pass because it would be a separate UI feature and would not unblock the six external verification groups.
+
 ## Global verification pass
 The complete local verification pass was run from commit `7ef3f0b`.
 
